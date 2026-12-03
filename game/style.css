@@ -1,0 +1,326 @@
+/* Salt Dawn — a dawn palette over the salt flats. */
+
+:root {
+  /* Dawn palette. */
+  --dawn-night: #241d3d; /* pre-dawn sky, deep violet-ink   */
+  --dawn-navy: #3c3a72;   /* the blue hour                  */
+  --dawn-violet: #7a5ba6; /* first light, lavender           */
+  --dawn-rose: #e0788f;   /* the horizon's blush             */
+  --dawn-coral: #f2a17d;  /* waking coral                    */
+  --dawn-peach: #ffc68a;  /* peach light                     */
+  --dawn-gold: #ffd98e;   /* the risen sun                   */
+  --dawn-cream: #fff3df;  /* bleached sky                    */
+  --dawn-salt: #f8f4ec;   /* the salt flats                  */
+
+  /* HUD chrome. */
+  --hud-ink: rgba(36, 29, 61, 0.82);
+  --hud-ink-deep: rgba(21, 16, 38, 0.9);
+  --hud-line: rgba(255, 243, 223, 0.22);
+  --hud-text: #fff3df;
+  --hud-dim: rgba(255, 243, 223, 0.68);
+  --hud-accent: #ffd98e;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--dawn-night);
+  color: var(--hud-text);
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The three.js render target. */
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Heads-up display: overlays the canvas, never steals pointer events. */
+.hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+}
+
+.hud__bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  background: linear-gradient(
+    to bottom,
+    var(--hud-ink-deep) 0%,
+    var(--hud-ink) 60%,
+    transparent 100%
+  );
+  border-bottom: 1px solid var(--hud-line);
+  backdrop-filter: blur(4px);
+}
+
+.hud__title {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hud-accent);
+  text-shadow: 0 0 14px rgba(255, 217, 142, 0.45);
+  margin-right: auto;
+  flex-shrink: 0;
+}
+
+.hud__stats {
+  display: flex;
+  gap: 1.5rem;
+}
+
+.hud__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+}
+
+.hud__label {
+  font-size: 0.62rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+}
+
+.hud__value {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--hud-text);
+}
+
+.hud__boost {
+  position: absolute;
+  top: 4.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: min(22rem, 80vw);
+}
+
+.hud__boost-label {
+  font-size: 0.6rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  flex: 0 0 auto;
+}
+
+.hud__boost-track {
+  flex: 1;
+  height: 0.5rem;
+  border: 1px solid var(--hud-line);
+  border-radius: 999px;
+  background: var(--hud-ink);
+  overflow: hidden;
+}
+
+.hud__boost-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--dawn-coral), var(--dawn-gold));
+  box-shadow: 0 0 10px rgba(255, 217, 142, 0.55);
+  transition: width 0.1s linear;
+}
+
+.hud__message {
+  position: absolute;
+  top: 32%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 1.35rem;
+  letter-spacing: 0.18em;
+  color: var(--hud-text);
+  text-shadow: 0 1px 10px var(--dawn-rose);
+  transition: opacity 1.2s ease;
+}
+
+.hud__hint {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  color: var(--hud-dim);
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--hud-line);
+  border-radius: 999px;
+  background: var(--hud-ink);
+  backdrop-filter: blur(4px);
+}
+
+.hud__hint kbd {
+  font-family: inherit;
+  font-size: 0.72rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--hud-line);
+  border-radius: 4px;
+  background: rgba(255, 243, 223, 0.08);
+  color: var(--hud-accent);
+}
+
+/* Turn B HUD: lap times, minimap, countdown and results overlay. */
+
+/* Toast message: event line below the bar, not mid-screen. */
+.hud__message {
+  top: 6rem;
+  font-size: 1.05rem;
+}
+
+.hud__laptimes {
+  position: absolute;
+  top: 5.6rem;
+  right: 1.25rem;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+
+.hud__laptime {
+  font-size: 0.8rem;
+  color: var(--hud-dim);
+  display: flex;
+  gap: 0.6rem;
+}
+
+.hud__laptime span {
+  opacity: 0.6;
+}
+
+.hud__laptime b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+.hud__laptime--current b {
+  color: var(--hud-accent);
+}
+
+.hud__minimap {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 4.5rem;
+  width: 160px;
+  height: 160px;
+  border: 1px solid var(--hud-line);
+  border-radius: 12px;
+  background: var(--hud-ink);
+  backdrop-filter: blur(4px);
+}
+
+.hud__countdown {
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 4.5rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--hud-accent);
+  text-shadow: 0 0 30px rgba(255, 217, 142, 0.6);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.hud__countdown.show {
+  opacity: 1;
+}
+
+.hud__results {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  background: radial-gradient(circle at 50% 40%, rgba(36, 29, 61, 0.55), rgba(21, 16, 38, 0.82));
+}
+
+.hud__results.show {
+  display: grid;
+}
+
+.hud__results-inner {
+  text-align: center;
+  padding: 2rem 3rem;
+  background: var(--hud-ink-deep);
+  border: 1px solid var(--hud-line);
+  border-radius: 16px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 20px 60px rgba(21, 16, 38, 0.5);
+}
+
+.hud__results-title {
+  font-size: 1.7rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--hud-accent);
+  margin-bottom: 1rem;
+}
+
+.hud__results-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.hud__results-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 2.5rem;
+}
+
+.hud__results-key {
+  color: var(--hud-dim);
+}
+
+.hud__results-value {
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud__results-laps {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--hud-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud__results-hint {
+  margin-top: 1.25rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  color: var(--hud-dim);
+}
