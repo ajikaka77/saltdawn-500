@@ -135,7 +135,12 @@ function animate() {
         // Shot mode
         const shotConfig = shots[state.currentShot];
         if (shotConfig && state.shotStep < state.shotMaxSteps) {
-          // scene already placed by setup; keep world alive
+          // keep the world alive and frame a chase camera behind the car
+          world.update(state.time, state.dt);
+          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(car.group.quaternion);
+          const cp = car.group.position;
+          camera.position.set(cp.x - fwd.x * 16, Math.max(cp.y + 7, 6), cp.z - fwd.z * 16);
+          camera.lookAt(cp.x, cp.y, cp.z);
           state.shotStep++;
           if (state.shotStep >= state.shotMaxSteps) {
             state.currentShot = null;

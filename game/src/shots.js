@@ -31,8 +31,8 @@ function gridShot(camera, car, track, rng) {
 
 // Start shot - countdown sequence
 function startShot(camera, car, track, rng) {
-  const startPos = track.curve.getPointAt(0);
-  const startTangent = track.curve.getTangentAt(0);
+  const startPos = track.curve.getPointAt(0.12);
+  const startTangent = track.curve.getTangentAt(0.12);
   const startNormal = new THREE.Vector3(-startTangent.z, 0, startTangent.x).normalize();
 
   car.group.position.copy(startPos);
@@ -47,8 +47,8 @@ function startShot(camera, car, track, rng) {
 
 // Racing shot - follow camera
 function racingShot(camera, car, track, rng) {
-  const startPos = track.curve.getPointAt(0);
-  const startTangent = track.curve.getTangentAt(0);
+  const startPos = track.curve.getPointAt(0.35);
+  const startTangent = track.curve.getTangentAt(0.35);
   const startNormal = new THREE.Vector3(-startTangent.z, 0, startTangent.x).normalize();
 
   car.group.position.copy(startPos);
@@ -60,8 +60,8 @@ function racingShot(camera, car, track, rng) {
 
 // Finish shot - at finish line
 function finishShot(camera, car, track, rng) {
-  const finishPos = track.curve.getPointAt(0);
-  const finishTangent = track.curve.getTangentAt(0);
+  const finishPos = track.curve.getPointAt(0.9);
+  const finishTangent = track.curve.getTangentAt(0.9);
   const finishNormal = new THREE.Vector3(-finishTangent.z, 0, finishTangent.x).normalize();
 
   car.group.position.copy(finishPos);
