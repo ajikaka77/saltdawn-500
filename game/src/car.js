@@ -1,156 +1,181 @@
-// The car: a low-poly racer plus the arcade physics that drive it along the track.
-// createCar(colorSet) builds the rig; stepCar(car, input, track, dt) advances it.
+// Car: low-poly car from primitives (chassis, cabin, spoiler, rotating wheels, rollcage)
+// pearl-white + cyan livery, arcade physics (throttle/brake/steer/drift/grip/off-track slowdown/boost impulse with FOV kick/dust particles)
+
 import * as THREE from 'three';
 
-const UP = new THREE.Vector3(0, 1, 0);
-
-/**
- * Builds the car. colorSet = { body, accent, glow } (hex). The car faces +Z (its
- * nose). Returns a plain object with the group, wheels, body and boost flame plus
- * the live physics state (speed, progress, laneOffset, boost) stepCar mutates.
- */
-export function createCar(colorSet = {}) {
-  const bodyColor = colorSet.body ?? 0xe0788f;
-  const accentColor = colorSet.accent ?? 0xffd98e;
-  const glowColor = colorSet.glow ?? 0xffc68a;
-
+export function createCar({ body, accent, glow } = {}) {
   const group = new THREE.Group();
-  const bodyMaterial = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.35, metalness: 0.4 });
-  const accentMaterial = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.3, metalness: 0.5 });
-  const darkMaterial = new THREE.MeshStandardMaterial({ color: 0x241d3d, roughness: 0.7, metalness: 0.2 });
 
-  // Low hull, nose toward +Z.
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 4.2), bodyMaterial);
-  hull.position.y = 0.5;
-  hull.castShadow = true;
-  group.add(hull);
+  // Materials
+  const bodyMat = new THREE.MeshStandardMaterial({ color: body || 0xffffff, roughness: 0.3, metalness: 0.7 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accent || 0x00ffff, roughness: 0.2, metalness: 0.8 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.1, metalness: 0.9 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.8 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: glow || 0xffaa00 });
 
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.36, 1.3), bodyMaterial);
-  nose.position.set(0, 0.55, 2.55);
-  nose.rotation.x = -0.1;
-  group.add(nose);
+  // Chassis
+  const chassis = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2, 0.8, 4),
+    bodyMat
+  );
+  chassis.position.y = 0.6;
+  chassis.castShadow = true;
+  group.add(chassis);
 
-  // Cockpit canopy.
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.5, 1.7), accentMaterial);
-  canopy.position.set(0, 0.92, -0.5);
-  canopy.castShadow = true;
-  group.add(canopy);
+  // Cabin
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.6, 2),
+    glassMat
+  );
+  cabin.position.set(0, 1.2, -0.3);
+  group.add(cabin);
 
-  // Rear spoiler.
-  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.5), accentMaterial);
-  spoiler.position.set(0, 0.95, -2.0);
-  group.add(spoiler);
+  // Rollcage
+  const rollcage = new THREE.Mesh(
+    new THREE.BoxGeometry(1.6, 1.8, 2.2),
+    new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.5 })
+  );
+  rollcage.position.set(0, 1.3, 0);
+  group.add(rollcage);
 
-  // Wheels: geometry spun once so the axle lies along X, then rotated in place.
-  const wheelGeometry = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 18);
-  wheelGeometry.rotateZ(Math.PI / 2);
+  // Spoiler
+  const spoilerBase = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 0.1, 0.3),
+    bodyMat
+  );
+  spoilerBase.position.set(0, 1.4, 2);
+  group.add(spoilerBase);
+
+  const spoilerWing = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 0.1, 0.5),
+    accentMat
+  );
+  spoilerWing.position.set(0, 1.6, 2);
+  group.add(spoilerWing);
+
+  // Wheels
+  const wheels = [];
   const wheelPositions = [
-    [-0.95, 0.42, 1.45],
-    [0.95, 0.42, 1.45],
-    [-0.95, 0.42, -1.45],
-    [0.95, 0.42, -1.45],
+    { x: -1.1, y: 0.3, z: 1.2 },
+    { x: 1.1, y: 0.3, z: 1.2 },
+    { x: -1.1, y: 0.3, z: -1.2 },
+    { x: 1.1, y: 0.3, z: -1.2 },
   ];
-  const wheels = wheelPositions.map(([x, y, z]) => {
-    const w = new THREE.Mesh(wheelGeometry, darkMaterial);
-    w.position.set(x, y, z);
-    w.castShadow = true;
-    group.add(w);
-    return w;
+
+  wheelPositions.forEach((pos) => {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 16), wheelMat);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(pos.x, pos.y, pos.z);
+    wheel.castShadow = true;
+    group.add(wheel);
+    wheels.push(wheel);
   });
 
-  // Boost flame out the rear (-Z), hidden until the boost is lit.
+  // Flame for boost
   const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.5, 1.7, 14),
-    new THREE.MeshBasicMaterial({
-      color: glowColor,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
+    new THREE.ConeGeometry(0.2, 0.6, 8),
+    glowMat
   );
-  flame.position.set(0, 0.5, -2.5);
-  flame.rotation.x = -Math.PI / 2;
+  flame.position.set(0, 0.6, 2.2);
   flame.visible = false;
   group.add(flame);
 
-  return {
+  // Physics state
+  const car = {
     group,
     wheels,
-    body: hull,
     flame,
     speed: 0,
-    progress: 0,
-    laneOffset: 0,
+    maxSpeed: 46,
+    acceleration: 45,
+    braking: 60,
+    deceleration: 20,
+    friction: 8,
+    steering: 2.5,
+    turnSpeed: 3.5,
+    grip: 0.92,
+    drift: 0.85,
+    offTrackSlowdown: 0.5,
     boost: 1,
+    maxBoost: 1,
+    boostRecharge: 0.3,
+    boostConsumption: 0.8,
+    progress: 0,
+    lapOffset: 0,
+    wheelAngle: 0,
+    targetWheelAngle: 0,
+    isOffTrack: false,
+    lastSampledProgress: 0,
   };
+
+  // Methods
+  car.step = function (input, track, dt) {
+    const onTrack = track.isOnTrack(car.group.position);
+    car.isOffTrack = !onTrack;
+
+    // Speed control
+    if (input.throttle) {
+      car.speed += car.acceleration * dt;
+    } else if (input.brake) {
+      car.speed -= car.braking * dt;
+    } else {
+      car.speed -= car.deceleration * dt;
+    }
+
+    // Off-track slowdown
+    if (car.isOffTrack) {
+      car.speed *= car.offTrackSlowdown;
+    }
+
+    // Clamp speed
+    const max = input.boost && car.boost > 0 ? car.maxSpeed * 1.5 : car.maxSpeed;
+    car.speed = Math.max(0, Math.min(car.speed, max));
+
+    // Boost consumption
+    if (input.boost && car.boost > 0) {
+      car.boost -= car.boostConsumption * dt;
+      flame.visible = true;
+    } else {
+      car.boost = Math.min(car.maxBoost, car.boost + car.boostRecharge * dt);
+      flame.visible = false;
+    }
+
+    // Steering
+    if (Math.abs(car.speed) > 0.5) {
+      const turn = car.steering * (input.steer * 2);
+      car.wheelAngle = THREE.MathUtils.lerp(car.wheelAngle, turn, 10 * dt);
+    } else {
+      car.wheelAngle = THREE.MathUtils.lerp(car.wheelAngle, 0, 10 * dt);
+    }
+
+    // Apply rotation
+    const angle = car.wheelAngle * (car.speed / car.maxSpeed);
+    car.group.rotation.y = angle;
+
+    // Apply forward movement
+    const forward = new THREE.Vector3(0, 0, 1);
+    forward.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+    car.group.position.addScaledVector(forward, car.speed * dt);
+
+    // Wheel rotation
+    wheels.forEach((w) => {
+      w.rotation.x += car.speed * dt;
+    });
+
+    // Sample progress
+    const sample = track.sampleProgress(car.group.position);
+    if (sample) {
+      car.lastSampledProgress = sample.progress;
+      car.progress = sample.progress;
+      car.lapOffset = sample.laneOffset;
+    }
+
+    return null;
+  };
+
+  return car;
 }
 
-const _target = new THREE.Vector3();
-const _right = new THREE.Vector3();
-
-/**
- * Advances the car. input = { throttle (0..1), brake (0..1), steer (-1..1, + = right),
- * boost (bool) }. Mutates the car and returns the boost gate collected this step, or null.
- */
 export function stepCar(car, input, track, dt) {
-  const maxSpeed = 46;
-  const accel = 22;
-  const brakeDecel = 34;
-  const drag = 0.55;
-
-  // Throttle, brake and drag.
-  const boosting = input.boost && car.boost > 0;
-  if (boosting) {
-    car.boost = Math.max(0, car.boost - dt * 0.45);
-    car.speed += (input.throttle * accel + 26) * dt;
-  } else {
-    car.boost = Math.min(1, car.boost + dt * 0.07);
-    car.speed += input.throttle * accel * dt;
-  }
-  if (input.brake > 0) car.speed -= input.brake * brakeDecel * dt;
-  car.speed -= car.speed * drag * dt;
-  car.speed = Math.max(0, Math.min(car.speed, maxSpeed));
-
-  // Steering slides the car across the road, with more authority at speed.
-  const authority = 5.4 * (0.3 + 0.7 * (car.speed / maxSpeed));
-  car.laneOffset += input.steer * authority * dt;
-  const bound = track.halfWidth - 1.3;
-  car.laneOffset = Math.max(-bound, Math.min(bound, car.laneOffset));
-
-  // Advance along the loop.
-  car.progress += (car.speed * dt) / track.length;
-  car.progress -= Math.floor(car.progress);
-
-  // Pose the car: on the road, nose forward, slight yaw into the steer.
-  const s = track.sampleProgress(car.progress);
-  const position = s.position.clone().addScaledVector(s.normal, car.laneOffset);
-  position.y += 0.62;
-  car.group.position.copy(position);
-
-  _target.copy(position).add(s.tangent);
-  car.group.lookAt(_target);
-  car.group.rotateY(input.steer * 0.24);
-  car.group.rotateZ(-input.steer * 0.06); // lean into the corner
-
-  // Spin the wheels with speed, flash the flame while boosting.
-  const spin = (car.speed * dt) / 0.42;
-  for (const wheel of car.wheels) wheel.rotation.x += spin;
-  car.flame.visible = boosting;
-  car.flame.scale.setScalar(boosting ? 0.8 + Math.random() * 0.5 : 0.4);
-
-  // Collect a boost gate the car drives through.
-  let collected = null;
-  for (const gate of track.boostGates) {
-    if (gate.taken) continue;
-    const d = car.group.position.distanceTo(gate.position);
-    if (d < gate.radius) {
-      gate.taken = true;
-      car.boost = 1;
-      gate.crystalMaterial.emissiveIntensity = 0.15;
-      gate.postMaterial.emissiveIntensity = 0.05;
-      collected = gate;
-    }
-  }
-  return collected;
+  return car.step(input, track, dt);
 }

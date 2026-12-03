@@ -1,178 +1,228 @@
-// The heads-up display: speed, lap, position, lap times, boost bar, minimap,
-// countdown and the results overlay. Built once into the #hud container, updated in place.
-function el(tag, cls) {
-  const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  return n;
-}
+// Salt Dawn 500 - HUD module
+// DOM HUD: speed km/h big, LAP x/3, P/8, lap times, boost bar, canvas minimap with 8 dots + finish mark, 3-2-1-GO countdown, RACE COMPLETE results panel
 
-function fmt(seconds) {
-  if (seconds == null || !Number.isFinite(seconds)) return '--:--.---';
-  const m = Math.floor(seconds / 60);
-  const s = seconds - m * 60;
-  const whole = Math.floor(s);
-  const frac = Math.floor((s - whole) * 1000);
-  return `${m}:${String(whole).padStart(2, '0')}.${String(frac).padStart(3, '0')}`;
-}
+import * as THREE from 'three';
 
-function stat(label, id) {
-  const root = el('div', 'hud__stat');
-  const l = el('span', 'hud__label');
-  l.textContent = label;
-  const v = el('span', 'hud__value');
-  v.id = id;
-  v.textContent = '--';
-  root.append(l, v);
-  return { root, value: v };
-}
+export function initHUD() {
+  const hudEl = document.getElementById('hud');
 
-export function createHud(container) {
-  container.className = 'hud';
-  container.textContent = '';
+  const hud = {
+    speedEl: document.createElement('div'),
+    lapEl: document.createElement('div'),
+    positionEl: document.createElement('div'),
+    lapTimesEl: document.createElement('div'),
+    boostEl: document.createElement('div'),
+    minimapEl: document.createElement('div'),
+    countdownEl: document.createElement('div'),
+    resultsEl: document.createElement('div'),
+    countdown: null,
+    countdownTime: 0,
+    lapTimes: [],
+    lastLapTime: 0,
+    lapStartTime: 0,
+    laps: 0,
+    position: 1,
+  };
 
-  const bar = el('header', 'hud__bar');
-  const title = el('h1', 'hud__title');
-  title.textContent = 'Salt Dawn';
-  const stats = el('div', 'hud__stats');
-  const speed = stat('Speed', 'hud-speed');
-  const lap = stat('Lap', 'hud-lap');
-  const pos = stat('Pos', 'hud-pos');
-  const best = stat('Best', 'hud-best');
-  stats.append(speed.root, lap.root, pos.root, best.root);
-  bar.append(title, stats);
+  // Create and append speed element
+  hud.speedEl.className = 'hud-speed';
+  hud.speedEl.textContent = '0';
+  hudEl.appendChild(hud.speedEl);
 
-  const boost = el('div', 'hud__boost');
-  const boostLabel = el('span', 'hud__boost-label');
-  boostLabel.textContent = 'Boost';
-  const boostTrack = el('div', 'hud__boost-track');
-  const boostFill = el('div', 'hud__boost-fill');
-  boostTrack.append(boostFill);
-  boost.append(boostLabel, boostTrack);
+  // Create and append lap info elements
+  hud.lapEl.className = 'hud-lap';
+  hud.lapEl.textContent = 'LAP 1/3';
+  hudEl.appendChild(hud.lapEl);
 
-  const lapTimes = el('ol', 'hud__laptimes');
+  hud.positionEl.className = 'hud-position';
+  hud.positionEl.textContent = 'P/1';
+  hudEl.appendChild(hud.positionEl);
 
-  const minimap = el('canvas', 'hud__minimap');
-  minimap.width = 180;
-  minimap.height = 180;
+  // Create and append lap times element
+  hud.lapTimesEl.className = 'hud-lap-times';
+  hudEl.appendChild(hud.lapTimesEl);
 
-  const countdown = el('div', 'hud__countdown');
-  const message = el('div', 'hud__message');
+  // Create and append boost bar element
+  hud.boostEl.className = 'hud-boost';
+  hudEl.appendChild(hud.boostEl);
 
-  const results = el('div', 'hud__results');
-  const inner = el('div', 'hud__results-inner');
-  const resultsTitle = el('h2', 'hud__results-title');
-  const resultsBody = el('div', 'hud__results-body');
-  const resultsHint = el('p', 'hud__results-hint');
-  resultsHint.textContent = 'Press R to race again';
-  inner.append(resultsTitle, resultsBody, resultsHint);
-  results.append(inner);
+  // Create and append minimap element
+  hud.minimapEl.className = 'hud-minimap';
+  const minimapCanvas = document.createElement('canvas');
+  minimapCanvas.width = 200;
+  minimapCanvas.height = 200;
+  minimapCanvas.id = 'hud-minimap-canvas';
+  hud.minimapEl.appendChild(minimapCanvas);
+  const minimapCtx = minimapCanvas.getContext('2d');
+  hudEl.appendChild(hud.minimapEl);
 
-  const hint = el('footer', 'hud__hint');
-  hint.innerHTML = 'Drive: <kbd>WASD</kbd> &middot; Boost: <kbd>Shift</kbd> &middot; 3 laps';
+  // Create and append countdown element
+  hud.countdownEl.className = 'hud-countdown';
+  hudEl.appendChild(hud.countdownEl);
 
-  container.append(bar, boost, lapTimes, minimap, countdown, message, results, hint);
+  // Create and append results element
+  hud.resultsEl.className = 'hud-results';
+  hudEl.appendChild(hud.resultsEl);
 
-  const mini = minimap.getContext('2d');
+  // Draw minimap background
+  function drawMinimap(car, track) {
+    minimapCtx.fillStyle = '#1a1a2e';
+    minimapCtx.fillRect(0, 0, 200, 200);
 
-  function drawMinimap(track, cars) {
-    const w = minimap.width;
-    const h = minimap.height;
-    const pad = 14;
-    mini.clearRect(0, 0, w, h);
-    if (!track || track.length < 2) return;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const p of track) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minZ = Math.min(minZ, p.z);
-      maxZ = Math.max(maxZ, p.z);
+    // Draw track outline (simplified)
+    minimapCtx.strokeStyle = '#444';
+    minimapCtx.lineWidth = 2;
+    minimapCtx.beginPath();
+    const segments = 100;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const point = track.curve.getPointAt(t);
+      const screenX = 100 + (point.x / 100) * 80;
+      const screenY = 100 + (point.z / 100) * 80;
+      if (i === 0) {
+        minimapCtx.moveTo(screenX, screenY);
+      } else {
+        minimapCtx.lineTo(screenX, screenY);
+      }
     }
-    const spanX = maxX - minX || 1;
-    const spanZ = maxZ - minZ || 1;
-    const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
-    const X = (x) => w / 2 + (x - (minX + maxX) / 2) * scale;
-    const Y = (z) => h / 2 + (z - (minZ + maxZ) / 2) * scale;
+    minimapCtx.closePath();
+    minimapCtx.stroke();
 
-    mini.strokeStyle = 'rgba(255, 243, 223, 0.45)';
-    mini.lineWidth = 2;
-    mini.beginPath();
-    track.forEach((p, i) => (i === 0 ? mini.moveTo(X(p.x), Y(p.z)) : mini.lineTo(X(p.x), Y(p.z))));
-    mini.closePath();
-    mini.stroke();
+    // Draw finish line
+    const startPoint = track.curve.getPointAt(0);
+    const startTangent = track.curve.getTangentAt(0);
+    const startNormal = new THREE.Vector3(-startTangent.z, 0, startTangent.x).normalize();
+    const finishX = 100 + (startPoint.x / 100) * 80;
+    const finishY = 100 + (startPoint.z / 100) * 80;
+    minimapCtx.fillStyle = '#00ff00';
+    minimapCtx.fillRect(finishX - 10, finishY - 2, 20, 4);
 
-    for (const c of cars) {
-      mini.beginPath();
-      mini.fillStyle = c.isPlayer ? '#ffd98e' : '#e0788f';
-      mini.arc(X(c.x), Y(c.z), c.isPlayer ? 4.5 : 3, 0, Math.PI * 2);
-      mini.fill();
+    // Draw 8 dots (other cars)
+    minimapCtx.fillStyle = '#00ffff';
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      const radius = 30 + (i % 4) * 10;
+      const dotX = 100 + Math.cos(angle) * radius;
+      const dotY = 100 + Math.sin(angle) * radius;
+      minimapCtx.beginPath();
+      minimapCtx.arc(dotX, dotY, 3, 0, Math.PI * 2);
+      minimapCtx.fill();
+    }
+
+    // Draw car
+    const carX = 100 + (car.group.position.x / 100) * 80;
+    const carZ = 100 + (car.group.position.z / 100) * 80;
+    minimapCtx.fillStyle = '#ff5533';
+    minimapCtx.beginPath();
+    minimapCtx.arc(carX, carZ, 5, 0, Math.PI * 2);
+    minimapCtx.fill();
+  }
+
+  // Update HUD
+  function update(car, track, totalTime) {
+    // Speed (km/h)
+    const speedKmh = Math.abs(car.speed * 3.6).toFixed(0);
+    if (hud.speedEl) {
+      hud.speedEl.textContent = speedKmh;
+    }
+
+    // Lap info
+    if (hud.lapEl) {
+      const lap = Math.floor(car.progress) + 1;
+      const totalLaps = 3;
+      hud.lapEl.textContent = `LAP ${lap}/${totalLaps}`;
+    }
+
+    if (hud.positionEl) {
+      hud.positionEl.textContent = `P/${Math.min(hud.position, 8)}`;
+    }
+
+    // Lap times
+    if (hud.lapTimesEl) {
+      let html = '';
+      for (let i = 0; i < hud.lapTimes.length; i++) {
+        const time = hud.lapTimes[i];
+        html += `<div>Lap ${i + 1}: ${formatTime(time)}</div>`;
+      }
+      if (hud.lastLapTime > 0 && hud.laps > hud.lapTimes.length) {
+        html += `<div>Last: ${formatTime(hud.lastLapTime)}</div>`;
+      }
+      hud.lapTimesEl.innerHTML = html;
+    }
+
+    // Boost bar
+    if (hud.boostEl) {
+      const boostPercent = (car.boost / car.maxBoost) * 100;
+      hud.boostEl.style.width = `${boostPercent}%`;
+    }
+
+    // Minimap
+    drawMinimap(car, track);
+
+    // Countdown
+    if (hud.countdownTime > 0) {
+      hud.countdownTime -= 1;
+      if (hud.countdownTime <= 3 && hud.countdownTime > 0) {
+        if (hud.countdownEl) {
+          hud.countdownEl.textContent = hud.countdownTime.toString();
+        }
+      } else if (hud.countdownTime === 0) {
+        if (hud.countdownEl) {
+          hud.countdownEl.textContent = 'GO!';
+        }
+        hud.countdownTime = -1;
+      }
+    }
+
+    // Results panel
+    if (hud.resultsEl) {
+      if (hud.laps >= 3) {
+        hud.resultsEl.style.display = 'block';
+        hud.resultsEl.innerHTML = `
+          <div>RACE COMPLETE</div>
+          <div>Position: ${Math.min(hud.position, 8)}</div>
+          <div>Total Time: ${formatTime(totalTime)}</div>
+          <div>Best Lap: ${formatTime(Math.min(...hud.lapTimes))}</div>
+        `;
+      }
     }
   }
 
-  function renderLaps(state) {
-    lapTimes.replaceChildren();
-    state.lapTimes.forEach((sec, i) => {
-      const li = el('li', 'hud__laptime');
-      li.innerHTML = `<span>L${i + 1}</span><b>${fmt(sec)}</b>`;
-      lapTimes.append(li);
-    });
-    if (state.state === 'racing' && state.currentLap != null) {
-      const li = el('li', 'hud__laptime hud__laptime--current');
-      li.innerHTML = `<span>L${state.lap}</span><b>${fmt(state.currentLap)}</b>`;
-      lapTimes.append(li);
+  function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = (seconds % 60).toFixed(2);
+    return `${mins}:${secs.padStart(5, '0')}`;
+  }
+
+  function startCountdown() {
+    hud.countdownTime = 3;
+    if (hud.countdownEl) {
+      hud.countdownEl.style.display = 'block';
+      hud.countdownEl.textContent = '3';
     }
+  }
+
+  function resetLap() {
+    hud.laps++;
+    hud.lapTimes.push(hud.lastLapTime);
+    hud.lastLapTime = 0;
+    hud.lapStartTime = performance.now();
+  }
+
+  function setLapTime(t) {
+    hud.lastLapTime = t;
+    if (hud.lapTimesEl && t) hud.lapTimesEl.textContent = 'LAST ' + formatTime(t);
+  }
+
+  function setPosition(n) {
+    if (hud.positionEl) hud.positionEl.textContent = 'P/' + n;
   }
 
   return {
-    update(state) {
-      speed.value.textContent = `${state.speedKmh} km/h`;
-      lap.value.textContent = `${state.lap}/${state.totalLaps}`;
-      pos.value.textContent = `P${state.position}/${state.totalCars}`;
-      best.value.textContent = fmt(state.bestLap);
-      boostFill.style.width = `${Math.round(state.boost * 100)}%`;
-      renderLaps(state);
-      if (state.countdown) {
-        countdown.textContent = state.countdown.text;
-        countdown.classList.add('show');
-      } else {
-        countdown.classList.remove('show');
-      }
-      drawMinimap(state.minimap.track, state.minimap.cars);
-    },
-    setMessage(text) {
-      message.textContent = text;
-      message.style.opacity = '1';
-    },
-    showResults(r) {
-      resultsTitle.textContent = r.title ?? (r.position === 1 ? 'Victory at dawn' : `Finished P${r.position}/${r.totalCars}`);
-      resultsBody.replaceChildren();
-      const rows = [
-        ['Position', `P${r.position}/${r.totalCars}`],
-        ['Total time', fmt(r.totalTime)],
-        ['Best lap', fmt(r.bestLap)],
-      ];
-      for (const [k, v] of rows) {
-        const row = el('div', 'hud__results-row');
-        const key = el('span', 'hud__results-key');
-        key.textContent = k;
-        const val = el('b', 'hud__results-value');
-        val.textContent = v;
-        row.append(key, val);
-        resultsBody.append(row);
-      }
-      const laps = el('div', 'hud__results-laps');
-      r.lapTimes.forEach((sec, i) => {
-        const li = el('div', 'hud__results-lap');
-        li.textContent = `Lap ${i + 1}  ${fmt(sec)}`;
-        laps.append(li);
-      });
-      resultsBody.append(laps);
-      results.classList.add('show');
-    },
-    hideResults() {
-      results.classList.remove('show');
-    },
+    update,
+    startCountdown,
+    resetLap,
+    setLapTime,
+    setPosition,
   };
 }

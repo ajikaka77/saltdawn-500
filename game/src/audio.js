@@ -1,115 +1,159 @@
-// All audio is synthesized with the Web Audio API — no asset files, no <audio> tags.
+// WebAudio only engine hum, boost whoosh, countdown beeps, finish fanfare
+// Created on first user gesture
+
+import * as THREE from 'three';
+
+const AUDIO = {
+  ctx: null,
+  engineNode: null,
+  engineGain: null,
+  boostNode: null,
+  boostGain: null,
+  boostOsc: null,
+  boostFilter: null,
+  boostStarted: false,
+  countdownOscs: [],
+  fanfareOscs: [],
+  fanfareGain: null,
+  fanfareStarted: false,
+  resume() {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  create() {
+    if (this.ctx) return;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.engineGain = this.ctx.createGain();
+    this.engineGain.gain.value = 0;
+    this.engineGain.connect(this.ctx.destination);
+    this.engineNode = this.ctx.createOscillator();
+    this.engineNode.type = 'sawtooth';
+    this.engineNode.frequency.value = 60;
+    this.engineNode.connect(this.engineGain);
+    this.engineNode.start();
+    this.boostGain = this.ctx.createGain();
+    this.boostGain.gain.value = 0;
+    this.boostGain.connect(this.ctx.destination);
+    this.boostOsc = this.ctx.createOscillator();
+    this.boostOsc.type = 'sawtooth';
+    this.boostOsc.frequency.value = 200;
+    this.boostFilter = this.ctx.createBiquadFilter();
+    this.boostFilter.type = 'lowpass';
+    this.boostFilter.frequency.value = 800;
+    this.boostOsc.connect(this.boostFilter);
+    this.boostFilter.connect(this.boostGain);
+    this.boostOsc.start();
+    this.fanfareGain = this.ctx.createGain();
+    this.fanfareGain.gain.value = 0;
+    this.fanfareGain.connect(this.ctx.destination);
+    this.fanfareOscs = [];
+  },
+  update(speedRatio, boost) {
+    if (!this.ctx) return;
+    const normalizedSpeed = Math.max(0, Math.min(1, speedRatio));
+    const baseFreq = 60 + normalizedSpeed * 180;
+    const mod = Math.sin(Date.now() / 50) * 10;
+    this.engineNode.frequency.setTargetAtTime(baseFreq + mod, this.ctx.currentTime, 0.1);
+    this.engineGain.gain.setTargetAtTime(normalizedSpeed * 0.15, this.ctx.currentTime, 0.1);
+    if (boost) {
+      const boostFreq = 200 + normalizedSpeed * 400;
+      this.boostOsc.frequency.setTargetAtTime(boostFreq, this.ctx.currentTime, 0.05);
+      this.boostFilter.frequency.setTargetAtTime(800 + normalizedSpeed * 1200, this.ctx.currentTime, 0.05);
+      this.boostGain.gain.setTargetAtTime(0.2, this.ctx.currentTime, 0.05);
+    } else {
+      this.boostGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+    }
+  },
+  boostOn() {
+    if (!this.ctx) return;
+    if (this.boostStarted) return;
+    this.boostStarted = true;
+    this.boostGain.gain.setTargetAtTime(0.3, this.ctx.currentTime, 0.1);
+    this.boostOsc.frequency.setTargetAtTime(500, this.ctx.currentTime, 0.1);
+    this.boostFilter.frequency.setTargetAtTime(1500, this.ctx.currentTime, 0.1);
+    setTimeout(() => {
+      this.boostGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
+    }, 300);
+  },
+  countdown() {
+    if (!this.ctx) return;
+    this.create();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.frequency.value = 880;
+    osc.type = 'sine';
+    gain.gain.value = 0.3;
+    osc.start();
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+    osc.stop(this.ctx.currentTime + 0.15);
+  },
+  go() {
+    if (!this.ctx) return;
+    this.create();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.frequency.value = 440;
+    osc.type = 'triangle';
+    gain.gain.value = 0.4;
+    osc.start();
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime + 0.3, 0.3);
+    osc.stop(this.ctx.currentTime + 0.3);
+  },
+  lap() {
+    if (!this.ctx) return;
+    this.create();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.frequency.value = 523;
+    osc.type = 'sine';
+    gain.gain.value = 0.25;
+    osc.start();
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime + 0.2, 0.2);
+    osc.stop(this.ctx.currentTime + 0.2);
+  },
+  collect() {
+    if (!this.ctx) return;
+    this.create();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.frequency.value = 1100;
+    osc.type = 'sine';
+    gain.gain.value = 0.2;
+    osc.start();
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime + 0.1, 0.1);
+    osc.stop(this.ctx.currentTime + 0.1);
+  },
+  finish() {
+    if (!this.ctx) return;
+    this.create();
+    const now = this.ctx.currentTime;
+    const notes = [523, 659, 784, 1047];
+    notes.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.frequency.value = freq;
+      osc.type = 'sine';
+      gain.gain.value = 0.2;
+      osc.start(now + i * 0.12);
+      gain.gain.setTargetAtTime(0, now + i * 0.12 + 0.4, 0.4);
+      osc.stop(now + i * 0.12 + 0.4);
+    });
+  }
+};
+
 export function createAudio() {
-  let ctx = null;
-  let master = null;
-  let engine = null;
-  let muted = false;
-
-  function ensure() {
-    if (ctx) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.7;
-    master.connect(ctx.destination);
-
-    const o1 = ctx.createOscillator();
-    o1.type = 'sawtooth';
-    const o2 = ctx.createOscillator();
-    o2.type = 'square';
-    o2.detune.value = 8;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 320;
-    const g = ctx.createGain();
-    g.gain.value = 0;
-    o1.connect(filter);
-    o2.connect(filter);
-    filter.connect(g);
-    g.connect(master);
-    o1.start();
-    o2.start();
-    engine = { o1, o2, filter, g };
-  }
-
-  function tone(freq, dur, opts = {}) {
-    const { type = 'sine', vol = 0.25, when = 0 } = opts;
-    ensure();
-    if (!ctx || muted) return;
-    const t = ctx.currentTime + when;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g);
-    g.connect(master);
-    osc.start(t);
-    osc.stop(t + dur + 0.05);
-  }
-
-  function noiseBurst(dur = 0.35, vol = 0.25) {
-    ensure();
-    if (!ctx || muted) return;
-    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 900;
-    filter.Q.value = 0.8;
-    const g = ctx.createGain();
-    g.gain.value = vol;
-    src.connect(filter);
-    filter.connect(g);
-    g.connect(master);
-    src.start();
-  }
-
-  return {
-    resume() {
-      ensure();
-      if (ctx && ctx.state === 'suspended') ctx.resume();
-    },
-    setMuted(m) {
-      muted = !!m;
-      if (master) master.gain.value = muted ? 0 : 0.7;
-    },
-    update(speedFrac, boosting) {
-      ensure();
-      if (!ctx || !engine) return;
-      const t = ctx.currentTime;
-      const f = 55 + speedFrac * 160;
-      engine.o1.frequency.setTargetAtTime(f, t, 0.05);
-      engine.o2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-      engine.filter.frequency.setTargetAtTime(280 + speedFrac * 1100, t, 0.05);
-      engine.g.gain.setTargetAtTime((boosting ? 0.14 : 0.05) + speedFrac * 0.05, t, 0.05);
-    },
-    countdown() {
-      tone(440, 0.18, { type: 'square', vol: 0.2 });
-    },
-    go() {
-      tone(880, 0.5, { type: 'square', vol: 0.28 });
-    },
-    collect() {
-      tone(660, 0.12, { type: 'triangle', vol: 0.25 });
-      tone(990, 0.16, { type: 'triangle', vol: 0.22, when: 0.09 });
-    },
-    boostOn() {
-      noiseBurst(0.4, 0.3);
-    },
-    lap() {
-      tone(523, 0.12, { type: 'triangle', vol: 0.22 });
-      tone(784, 0.2, { type: 'triangle', vol: 0.22, when: 0.12 });
-    },
-    finish() {
-      [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, { type: 'triangle', vol: 0.24, when: i * 0.14 }));
-    },
-  };
+  AUDIO.create();
+  return AUDIO;
 }
+
+export default AUDIO;

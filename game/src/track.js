@@ -1,219 +1,293 @@
-// The track: a closed, flat asphalt road on the salt flats, with white edge lines,
-// a darker racing line, red/white kerbs on the corner outsides, a start stripe and
-// a ring of boost gates. Everything the car needs about where it is lives here.
+// Salt Dawn 500 - Track module
+// Creates a closed Catmull-Rom loop with road ribbon, racing line, kerbs, gantry and boost gates
+
 import * as THREE from 'three';
 
-const UP = new THREE.Vector3(0, 1, 0);
+const TRACK_LENGTH = 500;
+const CORNERS = 12;
+const LANE_WIDTH = 6;
+const RIBBON_WIDTH = 8;
+const BOOST_COUNT = 9;
 
-const ASPHALT = 0x97a3b0; // light blue-gray: reads as clean asphalt, not mud, under the warm dawn light
-const EDGE_LINE = 0xf2f2f2;
-const RACING_LINE = 0x7d8790; // ~17% darker than ASPHALT: a faint center line, not a dark wedge
-const KERB_RED = 0xd94a4a;
-const KERB_WHITE = 0xf0f0f0;
+// Generate a closed Catmull-Rom loop with ~12 corners and two long straights
+function createTrackPath() {
+  const points = [];
+  const angleStep = (Math.PI * 2) / CORNERS;
 
-/** A flat ribbon following `curve`: `width` either side of a lateral `offset`, raised `yOffset`. */
-function buildRibbon(curve, width, yOffset, samples, offset = 0) {
-  const positions = new Float32Array((samples + 1) * 2 * 3);
-  const uvs = new Float32Array((samples + 1) * 2 * 2);
-  for (let i = 0; i <= samples; i++) {
-    const t = i / samples;
-    const p = curve.getPointAt(t);
+  for (let i = 0; i < CORNERS; i++) {
+    const angle = i * angleStep;
+    const radius = 80 + Math.sin(i * 0.5) * 20;
+
+    // Two long straights: corners 0-4 and 8-11
+    const isStraight = (i >= 0 && i <= 4) || (i >= 8 && i <= 11);
+    const curveAmount = isStraight ? 0 : Math.sin(i * 0.5) * 15;
+
+    points.push(new THREE.Vector3(
+      Math.cos(angle + Math.PI / 2) * radius + curveAmount,
+      0,
+      Math.sin(angle + Math.PI / 2) * radius
+    ));
+  }
+
+  // Close the loop
+  points.push(points[0].clone());
+
+  return new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.25);
+}
+
+// Create canvas texture with checkered pattern and 'SALTDAWN 500' text
+function createGantryTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+
+  // Background
+  ctx.fillStyle = '#1a1a2e';
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Checkered pattern
+  const cellSize = 8;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 32; x++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#ffffff' : '#000000';
+      ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+    }
+  }
+
+  // Text
+  ctx.font = 'bold 24px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('SALTDAWN 500', 128, 32);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1, 1);
+  return texture;
+}
+
+// Create a closed road ribbon mesh
+function createRoadRibbon(curve, width) {
+  const shape = new THREE.Shape();
+  const tangent = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+
+  curve.getPointAt(0, tangent);
+  tangent.cross(curve.getTangentAt(0.5)).normalize();
+  normal.copy(tangent).cross(new THREE.Vector3(0, 1, 0)).normalize();
+
+  const segments = 500;
+  const halfWidth = width / 2;
+
+  shape.moveTo(halfWidth, 0);
+
+  for (let i = 1; i <= segments; i++) {
+    const t = i / segments;
+    const point = curve.getPointAt(t);
+    const tangentAt = curve.getTangentAt(t);
+
+    tangent.copy(tangentAt);
+    tangent.cross(normal).normalize();
+    normal.copy(tangent).cross(new THREE.Vector3(0, 1, 0)).normalize();
+
+    const offset = halfWidth * Math.sin(t * Math.PI);
+    shape.lineTo(point.x + tangent.x * offset, point.z + tangent.z * offset);
+  }
+
+  shape.lineTo(-halfWidth, 0);
+
+  const geometry = new THREE.ShapeGeometry(shape);
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x333333,
+    roughness: 0.8,
+    metalness: 0.2,
+  });
+
+  return new THREE.Mesh(geometry, material);
+}
+
+// Create racing line (center of the road)
+function createRacingLine(curve, width) {
+  const segments = 500;
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(segments * 3);
+
+  for (let i = 0; i < segments; i++) {
+    const t = i / segments;
+    const point = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t);
-    const normal = new THREE.Vector3().crossVectors(tangent, UP).normalize();
-    const a = p.clone().addScaledVector(normal, offset + width).addScaledVector(UP, yOffset);
-    const b = p.clone().addScaledVector(normal, offset - width).addScaledVector(UP, yOffset);
-    positions.set([a.x, a.y, a.z], i * 6);
-    positions.set([b.x, b.y, b.z], i * 6 + 3);
-    const v = (i / samples) * 200;
-    uvs.set([0, v], i * 4);
-    uvs.set([1, v], i * 4 + 2);
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+    positions[i * 3] = point.x + normal.x * width * 0.3;
+    positions[i * 3 + 1] = 0.02;
+    positions[i * 3 + 2] = point.z + normal.z * width * 0.3;
   }
-  const index = [];
-  for (let i = 0; i < samples; i++) {
-    const a = i * 2;
-    const b = i * 2 + 1;
-    const c = (i + 1) * 2;
-    const d = (i + 1) * 2 + 1;
-    index.push(a, c, b, b, c, d);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
-  return geo;
+
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setDrawRange(0, segments);
+
+  const material = new THREE.LineBasicMaterial({ color: 0x00ff00, opacity: 0.5, transparent: true });
+  return new THREE.Line(geometry, material);
 }
 
-/** Red/white kerb tiles on the OUTSIDE of each corner (where a car is pushed). */
-function buildKerbs(curve, halfWidth, samples) {
-  const tiles = [];
-  for (let i = 0; i < samples; i++) {
-    const tan0 = curve.getTangentAt(i / samples);
-    const tan1 = curve.getTangentAt((i + 1) / samples);
-    const turn = new THREE.Vector3().crossVectors(tan0, tan1).y;
-    if (Math.abs(turn) < 0.015) continue;
-    const normal = new THREE.Vector3().crossVectors(tan1, UP).normalize();
-    const outside = turn < 0 ? normal : normal.clone().negate();
-    const pos = curve
-      .getPointAt((i + 1) / samples)
-      .clone()
-      .addScaledVector(outside, halfWidth - 0.1)
-      .addScaledVector(UP, 0.05);
-    tiles.push({ pos, yaw: Math.atan2(tan1.x, tan1.z), red: (i >> 1) % 2 === 0 });
-  }
-  const geo = new THREE.BoxGeometry(0.6, 0.1, 1.6);
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-  const mesh = new THREE.InstancedMesh(geo, mat, tiles.length);
-  const dummy = new THREE.Object3D();
-  const red = new THREE.Color(KERB_RED);
-  const white = new THREE.Color(KERB_WHITE);
-  tiles.forEach((t, i) => {
-    dummy.position.copy(t.pos);
-    dummy.rotation.y = t.yaw;
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, t.red ? red : white);
-  });
-  if (tiles.length) {
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.instanceColor.needsUpdate = true;
-  }
-  return mesh;
-}
+// Create kerb stripes (alternating colors)
+function createKerbs(curve, width) {
+  const kerbGeometry = new THREE.BufferGeometry();
+  const kerbPositions = [];
+  const kerbColors = [];
 
-/** A boost gate: two posts, a crossbar and a glowing salt crystal the car collects. */
-function makeGate(position, tangent, normal, halfWidth) {
-  const group = new THREE.Group();
+  const segments = 500;
+  const halfWidth = width / 2;
+  const kerbWidth = 0.8;
 
-  const postMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffd98e,
-    emissive: 0xffc68a,
-    emissiveIntensity: 0.35,
-    roughness: 0.4,
-    metalness: 0.3,
-  });
-  const crystalMaterial = new THREE.MeshStandardMaterial({
-    color: 0xfff3df,
-    emissive: 0xffd98e,
-    emissiveIntensity: 1.0,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const point = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t);
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
 
-  const half = halfWidth + 0.4;
-  const postGeo = new THREE.BoxGeometry(0.5, 5.2, 0.5);
-  const left = new THREE.Mesh(postGeo, postMaterial);
-  left.position.copy(position).addScaledVector(normal, half).addScaledVector(UP, 2.6);
-  const right = new THREE.Mesh(postGeo, postMaterial);
-  right.position.copy(position).addScaledVector(normal, -half).addScaledVector(UP, 2.6);
-
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, half * 2), postMaterial);
-  bar.position.copy(position).addScaledVector(UP, 5.2);
-  bar.rotation.y = Math.atan2(normal.x, normal.z);
-
-  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.05, 0), crystalMaterial);
-  crystal.position.copy(position).addScaledVector(UP, 2.9);
-
-  group.add(left, right, bar, crystal);
-  return {
-    position: position.clone(),
-    dir: tangent.clone(),
-    normal: normal.clone(),
-    radius: 5.4,
-    taken: false,
-    mesh: group,
-    crystal,
-    postMaterial,
-    crystalMaterial,
-  };
-}
-
-/**
- * Builds the course: a flat 9-unit-wide asphalt loop lying on the salt flat. Returns
- * everything the car and camera need — the centerline curve, the road mesh, the start
- * pose, the boost gates, the road's half width, and sampleProgress(t) -> { position,
- * tangent, normal } (t in [0,1)).
- */
-export function createTrack(scene) {
-  const halfWidth = 4.5;
-
-  // A flat closed loop (y = 0), so the road sits on the flats, not floating above them.
-  const ring = [
-    [0, 0, 0],
-    [34, 0, 22],
-    [62, 0, 6],
-    [74, 0, -32],
-    [48, 0, -62],
-    [10, 0, -66],
-    [-30, 0, -44],
-    [-66, 0, -20],
-    [-72, 0, 16],
-    [-44, 0, 42],
-    [-16, 0, 56],
-  ].map(([x, y, z]) => new THREE.Vector3(x, y, z));
-
-  const curve = new THREE.CatmullRomCurve3(ring, true, 'catmullrom', 0.6);
-  const length = curve.getLength();
-  const SAMPLES = 480;
-
-  // Asphalt surface.
-  const roadMesh = new THREE.Mesh(
-    buildRibbon(curve, halfWidth, 0.03, SAMPLES),
-    new THREE.MeshStandardMaterial({ color: ASPHALT, roughness: 0.92, metalness: 0.02 })
-  );
-  roadMesh.receiveShadow = true;
-  scene.add(roadMesh);
-
-  // White edge lines, one on each side.
-  for (const side of [-1, 1]) {
-    const line = new THREE.Mesh(
-      buildRibbon(curve, 0.14, 0.07, SAMPLES, side * (halfWidth - 0.35)),
-      new THREE.MeshStandardMaterial({ color: EDGE_LINE, roughness: 0.6 })
+    const leftPos = new THREE.Vector3(
+      point.x + normal.x * (halfWidth + kerbWidth),
+      0,
+      point.z + normal.z * (halfWidth + kerbWidth)
     );
-    scene.add(line);
+
+    const rightPos = new THREE.Vector3(
+      point.x + normal.x * (halfWidth - kerbWidth),
+      0,
+      point.z + normal.z * (halfWidth - kerbWidth)
+    );
+
+    const color = (i % 4 < 2) ? 0xff0000 : 0xffffff;
+    const colorVec = new THREE.Color(color);
+
+    kerbPositions.push(leftPos.x, 0.05, leftPos.z);
+    kerbPositions.push(rightPos.x, 0.05, rightPos.z);
+
+    kerbColors.push(colorVec.r, colorVec.g, colorVec.b);
+    kerbColors.push(colorVec.r, colorVec.g, colorVec.b);
   }
 
-  // Darker racing line down the middle.
-  const racingLine = new THREE.Mesh(
-    buildRibbon(curve, 0.85, 0.06, SAMPLES, 0),
-    new THREE.MeshStandardMaterial({ color: RACING_LINE, roughness: 0.7 })
-  );
-  scene.add(racingLine);
+  kerbGeometry.setAttribute('position', new THREE.Float32BufferAttribute(kerbPositions, 3));
+  kerbGeometry.setAttribute('color', new THREE.Float32BufferAttribute(kerbColors, 3));
 
-  // Red/white kerbs on the corner outsides.
-  scene.add(buildKerbs(curve, halfWidth, SAMPLES));
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  return new THREE.LineSegments(kerbGeometry, material);
+}
 
-  const sampleProgress = (t) => {
-    const w = ((t % 1) + 1) % 1;
-    const position = curve.getPointAt(w);
-    const tangent = curve.getTangentAt(w);
-    const normal = new THREE.Vector3().crossVectors(tangent, UP).normalize();
-    return { position, tangent, normal };
+// Create start/finish gantry
+function createGantry(curve, texture) {
+  const gantryGroup = new THREE.Group();
+
+  // Main beam
+  const beamGeometry = new THREE.BoxGeometry(16, 0.8, 1);
+  const beamMaterial = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.3, metalness: 0.8 });
+  const beam = new THREE.Mesh(beamGeometry, beamMaterial);
+  gantryGroup.add(beam);
+
+  // Vertical supports
+  const supportGeometry = new THREE.BoxGeometry(0.6, 8, 0.6);
+  const supportMaterial = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.5, metalness: 0.6 });
+
+  const leftSupport = new THREE.Mesh(supportGeometry, supportMaterial);
+  leftSupport.position.set(-7.5, 4, 0);
+  gantryGroup.add(leftSupport);
+
+  const rightSupport = new THREE.Mesh(supportGeometry, supportMaterial);
+  rightSupport.position.set(7.5, 4, 0);
+  gantryGroup.add(rightSupport);
+
+  // Banner
+  const bannerGeometry = new THREE.PlaneGeometry(12, 3);
+  const bannerMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+  const banner = new THREE.Mesh(bannerGeometry, bannerMaterial);
+  banner.position.set(0, 7.5, 0.5);
+  gantryGroup.add(banner);
+
+  // Position at start/finish line
+  const startPoint = curve.getPointAt(0);
+  const startTangent = curve.getTangentAt(0);
+  const startNormal = new THREE.Vector3(-startTangent.z, 0, startTangent.x).normalize();
+
+  gantryGroup.position.copy(startPoint);
+  gantryGroup.lookAt(startPoint.clone().add(startTangent));
+
+  return gantryGroup;
+}
+
+// Create glowing cyan boost-gate arches
+function createBoostGates(curve) {
+  const gates = [];
+  const gateGeometry = new THREE.TorusGeometry(3, 0.3, 16, 32);
+  const gateMaterial = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+
+  for (let i = 0; i < BOOST_COUNT; i++) {
+    const t = (i + 1) / (BOOST_COUNT + 1);
+    const point = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t);
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+    const gate = new THREE.Mesh(gateGeometry, gateMaterial.clone());
+    gate.position.copy(point);
+    gate.lookAt(point.clone().add(tangent));
+    gate.rotateY(Math.PI / 2);
+
+    // Add glow
+    const glowGeometry = new THREE.TorusGeometry(3.5, 0.1, 16, 32);
+    const glowMaterial = new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.5 });
+    const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+    gate.add(glow);
+
+    gates.push({ mesh: gate, position: point.clone(), normal: normal.clone() });
+  }
+
+  return gates;
+}
+
+// Export track creation function
+export function createTrack(scene) {
+  const track = {
+    curve: null,
+    roadRibbon: null,
+    racingLine: null,
+    kerbs: null,
+    gantry: null,
+    boostGates: [],
+    sampleProgress: null,
   };
 
-  const start = sampleProgress(0);
-  const startLinePos = start.position.clone();
-  const startLineDir = start.tangent.clone();
+  track.curve = createTrackPath();
 
-  // Start stripe across the road.
-  const stripe = new THREE.Mesh(
-    new THREE.BoxGeometry(1.8, 0.09, halfWidth * 2 - 0.4),
-    new THREE.MeshStandardMaterial({ color: 0x241d3d, roughness: 0.5 })
-  );
-  stripe.position.copy(startLinePos).addScaledVector(UP, 0.08);
-  stripe.rotation.y = Math.atan2(start.normal.x, start.normal.z);
-  scene.add(stripe);
+  track.roadRibbon = createRoadRibbon(track.curve, RIBBON_WIDTH);
+  track.roadRibbon.receiveShadow = true;
+  scene.add(track.roadRibbon);
 
-  // Boost gates, spaced evenly around the loop.
-  const gateCount = 7;
-  const boostGates = [];
-  for (let i = 0; i < gateCount; i++) {
-    const s = sampleProgress((i + 0.5) / gateCount);
-    const gate = makeGate(s.position, s.tangent, s.normal, halfWidth);
-    scene.add(gate.mesh);
-    boostGates.push(gate);
-  }
+  track.racingLine = createRacingLine(track.curve, LANE_WIDTH);
+  scene.add(track.racingLine);
 
-  return { curve, roadMesh, startLinePos, startLineDir, boostGates, halfWidth, sampleProgress, length };
+  track.kerbs = createKerbs(track.curve, RIBBON_WIDTH);
+  scene.add(track.kerbs);
+
+  const gantryTexture = createGantryTexture();
+  track.gantry = createGantry(track.curve, gantryTexture);
+  scene.add(track.gantry);
+
+  track.boostGates = createBoostGates(track.curve);
+  track.boostGates.forEach((gate) => scene.add(gate.mesh));
+
+  // Sample progress along the track
+  track.sampleProgress = function(progress) {
+    const t = progress % 1;
+    const position = track.curve.getPointAt(t);
+    const tangent = track.curve.getTangentAt(t);
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    const binormal = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
+
+    return { position, tangent, normal, binormal, t };
+  };
+
+  return track;
 }
